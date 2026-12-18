@@ -88,3 +88,10 @@ set M1ONLINE_ROOM=T123& set M1ONLINE_LAN=0& set M1ONLINE_ANY_EXE=1
 start dptest\target\i686-pc-windows-msvc\release\dptest.exe hook\target\i686-pc-windows-msvc\release\m1online.dll host 60
 dptest\target\i686-pc-windows-msvc\release\dptest.exe hook\target\i686-pc-windows-msvc\release\m1online.dll join 50 200000
 ```
+
+## Releasing
+
+Attach `m1online.dll` (the hook as built, `hook/target/i686-pc-windows-msvc/release/m1online.dll`)
+to every release next to `M1OnlineSetup.exe`, and bump the version in `hook/Cargo.toml` and
+`installer/installer.ts`. The in-game updater and the setup's Update option download that DLL
+from the newest release, pre-releases included.
