@@ -20,6 +20,8 @@ pub const ASSET: &str = "m1online.dll";
 pub const INSTALLED_AS: &str = "version.dll";
 /// Our DLL contains this string (the installer and the updater check it).
 pub const MARKER: &[u8] = b"m1online";
+/// Also how the installer reads the version of an installed DLL.
+pub static VERSION_TAG: &str = concat!("m1online/", env!("CARGO_PKG_VERSION"));
 
 #[link(name = "winhttp")]
 extern "system" {
@@ -43,7 +45,7 @@ pub fn https_get(url: &str, max: usize) -> Result<(u32, Vec<u8>), String> {
     let rest = url.strip_prefix("https://").ok_or("not https")?;
     let (host, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((rest, "/".into()));
     unsafe {
-        let agent = w(&format!("m1online/{}", env!("CARGO_PKG_VERSION")));
+        let agent = w(VERSION_TAG);
         let s = WinHttpOpen(agent.as_ptr(), 4 /*AUTOMATIC_PROXY*/, std::ptr::null(), std::ptr::null(), 0);
         if s.is_null() {
             return Err("WinHttpOpen failed".into());

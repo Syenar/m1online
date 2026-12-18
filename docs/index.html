@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>m1online server browser: Majesty (HD) online play</title>
+<style>
+  :root {
+    --bg: #14110d; --panel: #1e1a14; --line: #3a3226; --text: #efe6d4; --muted: #a89b84;
+    --gold: #d9a441; --green: #7fbf6a; --red: #d0705a;
+    font-family: "Segoe UI", system-ui, sans-serif; color: var(--text); background: var(--bg);
+  }
+  body { margin: 0; }
+  main { max-width: 880px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-family: Georgia, "Times New Roman", serif; font-weight: 600; font-size: 30px; margin: 0 0 4px; color: var(--gold); }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .status { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; font-size: 14px; color: var(--muted); margin-bottom: 20px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); margin-right: 6px; vertical-align: 1px; }
+  .dot.on { background: var(--green); }
+  .stat b { color: var(--text); font-size: 18px; margin-right: 4px; }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  td.room { font-family: Consolas, monospace; font-size: 16px; color: var(--gold); white-space: nowrap; }
+  td.count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.names { color: var(--muted); }
+  .btn { display: inline-block; background: var(--gold); color: #1a1408; font-weight: 600; text-decoration: none; padding: 8px 14px; border-radius: 6px; border: 0; cursor: pointer; font-size: 14px; white-space: nowrap; }
+  .btn:hover { filter: brightness(1.1); }
+  .btn.ghost { background: transparent; color: var(--gold); border: 1px solid var(--gold); }
+  .empty { padding: 28px; text-align: center; color: var(--muted); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin-top: 20px; }
+  .card h2 { font-size: 16px; margin: 0 0 8px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  input { background: #0f0c09; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; font-family: Consolas, monospace; font-size: 15px; text-transform: uppercase; width: 160px; }
+  p.small, li { color: var(--muted); font-size: 14px; line-height: 1.5; }
+  a { color: var(--gold); }
+  ol { padding-left: 20px; margin: 6px 0 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Majesty server browser</h1>
+  <p class="sub">Open rooms of players using <a href="https://github.com/Syenar/m1online">m1online</a>, updated live. Join a room, then open Multiplayer in the game and pick Internet TCP/IP to see its games.</p>
+
+  <div class="status">
+    <span id="conn"><span class="dot"></span>Connecting…</span>
+    <span class="stat"><b id="nOnline">0</b>players online</span>
+    <span class="stat"><b id="nRooms">0</b>open rooms</span>
+    <span class="stat"><b id="nPrivate">0</b>in private rooms</span>
+  </div>
+
+  <table>
+    <thead><tr><th>Room</th><th>Players</th><th>Who's there</th><th></th></tr></thead>
+    <tbody id="rooms"><tr><td colspan="4" class="empty">Listening for players… rooms show up within about 10 seconds.</td></tr></tbody>
+  </table>
+
+  <div class="card">
+    <h2>Start or join a room by code</h2>
+    <div class="row">
+      <input id="code" maxlength="16" placeholder="ROOM CODE" aria-label="Room code">
+      <a id="codeJoin" class="btn" href="#">Join room</a>
+      <button id="rand" class="btn ghost" type="button">Random code</button>
+    </div>
+    <p class="small">Private rooms aren't listed here; share the code with friends. To list your own room, add <code>listed=1</code> to <code>m1online.ini</code>.</p>
+  </div>
+
+  <div class="card">
+    <h2>Not set up yet?</h2>
+    <ol>
+      <li>Download <b>M1OnlineSetup.exe</b> from the <a href="https://github.com/Syenar/m1online/releases/latest">latest release</a> and run it. It works with Steam, GOG and other editions of Majesty HD you own.</li>
+      <li>Then click <b>Join</b> here. Your browser asks to open m1online; allow it, and the game starts in that room.</li>
+    </ol>
+  </div>
+</main>
+
+<script src="https://unpkg.com/mqtt@5/dist/mqtt.min.js"></script>
+<script>
+  const TOPIC = "m1online/v1/lobby";
+  const BROKERS = [
+    "wss://broker.hivemq.com:8884/mqtt",
+    "wss://broker.emqx.io:8084/mqtt",
+  ]; // the game also posts to test.mosquitto.org, which has no reliable browser endpoint
+  const STALE_MS = 30000;
+  const players = new Map(); // id -> { name, room, players, ver, seen }
+  const up = new Set();
+
+  const clean = (s, n = 32) => String(s ?? "").replace(/[\u0000-\u001f<>&"'`]/g, "").slice(0, n);
+  const roomOk = (r) => /^[A-Z0-9_-]{1,16}$/.test(r);
+  const joinHref = (room) => `m1online://join/${encodeURIComponent(room)}`;
+
+  for (const url of BROKERS) {
+    const c = mqtt.connect(url, { clean: true, connectTimeout: 8000, reconnectPeriod: 5000, clientId: "m2o-web-" + Math.random().toString(16).slice(2, 10) });
+    c.on("connect", () => { up.add(url); c.subscribe(TOPIC); render(); });
+    c.on("close", () => { up.delete(url); render(); });
+    c.on("error", () => {});
+    c.on("message", (_t, payload) => {
+      let m; try { m = JSON.parse(new TextDecoder().decode(payload)); } catch { return; }
+      if (m?.v !== 1 || typeof m.id !== "string" || !/^[0-9a-f]{16}$/.test(m.id)) return;
+      const room = m.room == null ? null : clean(m.room, 16).toUpperCase();
+      players.set(m.id, {
+        name: clean(m.name) || "Player",
+        room: room && roomOk(room) ? room : null,
+        ver: clean(m.ver, 12),
+        seen: Date.now(),
+      });
+      render();
+    });
+  }
+
+  function render() {
+    const now = Date.now();
+    for (const [id, p] of players) if (now - p.seen > STALE_MS) players.delete(id);
+    const rooms = new Map();
+    let priv = 0;
+    for (const p of players.values()) {
+      if (!p.room) { priv++; continue; }
+      if (!rooms.has(p.room)) rooms.set(p.room, []);
+      rooms.get(p.room).push(p.name);
+    }
+    document.getElementById("conn").innerHTML = up.size
+      ? `<span class="dot on"></span>Live on ${up.size} of ${BROKERS.length} boards`
+      : `<span class="dot"></span>Connecting…`;
+    document.getElementById("nOnline").textContent = players.size;
+    document.getElementById("nRooms").textContent = rooms.size;
+    document.getElementById("nPrivate").textContent = priv;
+
+    const tbody = document.getElementById("rooms");
+    tbody.replaceChildren();
+    const list = [...rooms].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
+    if (!list.length) {
+      const tr = tbody.insertRow(); const td = tr.insertCell(); td.colSpan = 4; td.className = "empty";
+      td.textContent = up.size ? "No open rooms right now. Start one: join PUBLIC, or pick a code below." : "Listening for players…";
+      return;
+    }
+    for (const [room, names] of list) {
+      const tr = tbody.insertRow();
+      const a = tr.insertCell(); a.className = "room"; a.textContent = room;
+      const b = tr.insertCell(); b.className = "count"; b.textContent = `${names.length} ${names.length === 1 ? "player" : "players"}`;
+      const c = tr.insertCell(); c.className = "names"; c.textContent = names.sort().join(", ");
+      const d = tr.insertCell(); const btn = document.createElement("a");
+      btn.className = "btn"; btn.textContent = "Join"; btn.href = joinHref(room) + "?listed=1"; d.appendChild(btn);
+    }
+  }
+  setInterval(render, 5000);
+
+  const code = document.getElementById("code"), codeJoin = document.getElementById("codeJoin");
+  const syncCode = () => {
+    code.value = code.value.toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+    codeJoin.href = code.value ? joinHref(code.value) : "#";
+  };
+  code.addEventListener("input", syncCode);
+  document.getElementById("rand").addEventListener("click", () => {
+    const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    code.value = Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => abc[x % abc.length]).join("");
+    syncCode();
+  });
+</script>
+</body>
+</html>
