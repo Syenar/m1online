@@ -89,6 +89,12 @@ start dptest\target\i686-pc-windows-msvc\release\dptest.exe hook\target\i686-pc-
 dptest\target\i686-pc-windows-msvc\release\dptest.exe hook\target\i686-pc-windows-msvc\release\m1online.dll join 50 200000
 ```
 
+Two copies of the real game on one PC: set `<Windowed>1</Windowed>` in
+`Documents\My Games\MajestyHD\MajXPrefs`, then start the game twice with
+`M1ONLINE_TEST_MULTI=1` (lets a second copy run) and `M1ONLINE_LAN=0`, giving each its
+own `M1ONLINE_NAME` and `M1ONLINE_LOG`. Host with Multiplayer, LAN (TCP/IP), Create Game
+in one; the other lists the game, joins, chats and starts a match.
+
 ## Releasing
 
 Attach `m1online.dll` (the hook as built, `hook/target/i686-pc-windows-msvc/release/m1online.dll`)

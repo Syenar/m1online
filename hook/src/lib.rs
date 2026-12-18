@@ -1087,6 +1087,40 @@ unsafe fn install_hooks() {
     hook_dpwsockx();
 }
 
+// ---------------------------------------------------------------- testing aid
+// The game runs only once per PC (a named mutex). M1ONLINE_TEST_MULTI=1 gives each copy
+// its own mutex name, so two players can be tested on one machine.
+
+type CreateMutexAFn = unsafe extern "system" fn(*mut c_void, i32, *const u8) -> *mut c_void;
+static ORIG_CREATEMUTEXA: AtomicUsize = AtomicUsize::new(0);
+
+unsafe extern "system" fn hook_createmutexa(attr: *mut c_void, owner: i32, name: *const u8) -> *mut c_void {
+    let orig: CreateMutexAFn = std::mem::transmute(ORIG_CREATEMUTEXA.load(Ordering::Relaxed));
+    if name.is_null() {
+        return orig(attr, owner, name);
+    }
+    let mut n = std::ffi::CStr::from_ptr(name as *const i8).to_bytes().to_vec();
+    n.extend_from_slice(format!("-{}\0", std::process::id()).as_bytes());
+    orig(attr, owner, n.as_ptr())
+}
+
+unsafe fn allow_second_copy() {
+    let k32 = GetModuleHandleA(b"kernel32.dll\0".as_ptr());
+    let exe = GetModuleHandleA(std::ptr::null()) as *mut u8;
+    let mut n = 0;
+    for lib in [k32, GetModuleHandleA(b"kernelbase.dll\0".as_ptr())] {
+        if lib.is_null() {
+            continue;
+        }
+        let f = GetProcAddress(lib, b"CreateMutexA\0".as_ptr()) as usize;
+        if ORIG_CREATEMUTEXA.load(Ordering::Relaxed) == 0 {
+            ORIG_CREATEMUTEXA.store(f, Ordering::Relaxed);
+        }
+        n += patch_iat(exe, f, hook_createmutexa as *const () as usize);
+    }
+    logf!("test mode: more than one copy of the game allowed ({n})");
+}
+
 // ---------------------------------------------------------------- entry points
 
 static INSTALLED: AtomicU8 = AtomicU8::new(0);
@@ -1108,6 +1142,9 @@ fn init(module: *mut c_void) {
     }
     logf!("m1online {} loaded into {exe}", env!("CARGO_PKG_VERSION"));
     unsafe { install_hooks() };
+    if std::env::var("M1ONLINE_TEST_MULTI").map(|v| v == "1").unwrap_or(false) {
+        unsafe { allow_second_copy() };
+    }
     update::start();
 }
 
