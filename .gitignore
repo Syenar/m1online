@@ -1,0 +1,8 @@
+target/
+dist/
+.bun-cache/
+*.log
+*.ini
+*.dll
+*.exe
+
