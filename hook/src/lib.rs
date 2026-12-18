@@ -399,6 +399,9 @@ impl Net {
         };
         match (direct, self.relay()) {
             (Some(addr), _) => {
+                if test_drop() {
+                    return;
+                }
                 let pkt = enc_direct(self.secret.load(Ordering::Relaxed), me, src_port, dst_port, payload);
                 self.send_raw(&pkt, addr);
             }
@@ -595,6 +598,13 @@ impl Net {
             }
         }
     }
+}
+
+/// Testing aid: M1ONLINE_TEST_LOSS=N drops N% of outgoing tunnel packets.
+fn test_drop() -> bool {
+    static LOSS: OnceLock<u64> = OnceLock::new();
+    let l = *LOSS.get_or_init(|| std::env::var("M1ONLINE_TEST_LOSS").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    l > 0 && signal::random_u64() % 100 < l
 }
 
 const DIRECT_TIMEOUT: Duration = Duration::from_secs(6);
