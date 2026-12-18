@@ -123,27 +123,35 @@ pub struct Release {
     pub sha256: Option<String>,
 }
 
-/// Latest release's tag and the download of `asset` in it.
+/// Newest published release (pre-releases included: they are how this project ships)
+/// and the download of `asset` in it.
 pub fn latest_release(repo: &str, asset: &str) -> Result<Release, String> {
-    let (status, body) = https_get(&format!("https://api.github.com/repos/{repo}/releases/latest"), 4 << 20)?;
+    let (status, body) = https_get(&format!("https://api.github.com/repos/{repo}/releases?per_page=5"), 4 << 20)?;
     if status != 200 {
         return Err(format!("GitHub answered {status}"));
     }
-    let j = String::from_utf8_lossy(&body).to_string();
-    let (_, tag) = json_str_after(&j, 0, "tag_name").ok_or("no tag in release")?;
-    // Find the asset block by name, then its digest and download URL.
+    parse_latest(&String::from_utf8_lossy(&body), asset)
+}
+
+/// From GitHub's release list JSON (newest first), the first release and its `asset`.
+pub fn parse_latest(json: &str, asset: &str) -> Result<Release, String> {
+    let compact: String = json.chars().filter(|c| !c.is_whitespace()).collect();
+    // A release's assets come after its tag_name and before the next release's.
+    let first = compact.find("\"tag_name\"").ok_or("no releases yet")?;
+    let next = compact[first + 10..].find("\"tag_name\"").map(|i| first + 10 + i).unwrap_or(compact.len());
+    let rel = &compact[first..next];
+    let (_, tag) = json_str_after(rel, 0, "tag_name").ok_or("no tag in release")?;
     let name_pat = format!("\"name\":\"{asset}\"");
-    let compact: String = j.chars().filter(|c| !c.is_whitespace()).collect();
-    let at = compact.find(&name_pat).ok_or(format!("release {tag} has no {asset}"))?;
+    let at = rel.find(&name_pat).ok_or(format!("release {tag} has no {asset}"))?;
     // The asset object starts at the nearest {"url" before its name, and ends after its
     // browser_download_url (the nested uploader object comes before that).
-    let start = compact[..at].rfind("{\"url\"").unwrap_or(at);
-    let tail = &compact[at..];
+    let start = rel[..at].rfind("{\"url\"").unwrap_or(at);
+    let tail = &rel[at..];
     let end = tail
         .find("\"browser_download_url\"")
         .and_then(|i| tail[i..].find('}').map(|j| i + j))
         .unwrap_or(tail.len());
-    let block = &compact[start..at + end];
+    let block = &rel[start..at + end];
     let url = json_str_after(block, 0, "browser_download_url").map(|x| x.1.to_string()).ok_or("no download url")?;
     let sha256 = json_str_after(block, 0, "digest").and_then(|x| x.1.strip_prefix("sha256:").map(|s| s.to_ascii_lowercase()));
     Ok(Release { tag: tag.to_string(), url, sha256 })
@@ -254,16 +262,42 @@ mod tests {
 
     #[test]
     fn release_json() {
-        let j = r#"{"tag_name": "v0.2.0", "assets": [
-          {"url": "https://api.github.com/a/1", "name": "M1OnlineSetup.exe", "digest": "sha256:aa", "browser_download_url": "https://github.com/x/setup.exe"},
-          {"url": "https://api.github.com/a/2", "name": "m1online.dll", "digest": "sha256:BB", "browser_download_url": "https://github.com/x/m1online.dll"}]}"#;
-        let compact: String = j.chars().filter(|c| !c.is_whitespace()).collect();
-        assert_eq!(json_str_after(&compact, 0, "tag_name").unwrap().1, "v0.2.0");
-        let at = compact.find("\"name\":\"m1online.dll\"").unwrap();
-        let start = compact[..at].rfind("{\"url\"").unwrap();
-        let block = &compact[start..];
-        assert_eq!(json_str_after(block, 0, "browser_download_url").unwrap().1, "https://github.com/x/m1online.dll");
-        assert_eq!(json_str_after(block, 0, "digest").unwrap().1, "sha256:BB");
+        let j = r#"[{"url": "x", "author": {"url": "u"}, "tag_name": "v0.2.0", "prerelease": true, "assets": [
+          {"url": "https://api.github.com/a/1", "name": "M1OnlineSetup.exe", "uploader": {"url": "y"}, "digest": "sha256:aa", "browser_download_url": "https://github.com/x/setup.exe"},
+          {"url": "https://api.github.com/a/2", "name": "m1online.dll", "uploader": {"url": "y"}, "digest": "sha256:BB", "browser_download_url": "https://github.com/x/m1online.dll"}]},
+          {"url": "z", "tag_name": "v0.1.0", "assets": [{"url": "w", "name": "m1online.dll", "browser_download_url": "https://github.com/old.dll"}]}]"#;
+        let r = parse_latest(j, "m1online.dll").unwrap();
+        assert_eq!((r.tag.as_str(), r.url.as_str(), r.sha256.as_deref()), ("v0.2.0", "https://github.com/x/m1online.dll", Some("bb")));
+        let r = parse_latest(j, "M1OnlineSetup.exe").unwrap();
+        assert_eq!(r.url, "https://github.com/x/setup.exe");
+        assert!(parse_latest(j, "other.dll").is_err());
+        assert!(parse_latest("[]", "m1online.dll").is_err());
+    }
+
+    /// Talks to GitHub: `cargo test -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_github() {
+        let r = latest_release("Syenar/m2online", "M2OnlineSetup.exe").unwrap();
+        assert!(parse_version(&r.tag).is_some() && r.url.starts_with("https://github.com/"), "{} {}", r.tag, r.url);
+        let (status, body) = https_get(&r.url, 200 << 20).unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(&body[..2], b"MZ");
+        if let Some(want) = r.sha256 {
+            assert_eq!(sha256_hex(&body), want);
+        }
+    }
+
+    #[test]
+    fn swap_keeps_old_copy_aside() {
+        let d = std::env::temp_dir().join(format!("m1o-swap-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let t = d.join("version.dll");
+        std::fs::write(&t, b"old").unwrap();
+        swap_in(&t, b"new").unwrap();
+        assert_eq!(std::fs::read(&t).unwrap(), b"new");
+        assert_eq!(std::fs::read(t.with_extension("dll.old")).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -231,9 +231,11 @@ function installedVersion(dir: string): string | null {
 
 async function update(dir: string) {
   if (gameRunning()) throw new Error("Majesty is running. Close it and try again (the game also updates the mod by itself when it starts).");
-  const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: "application/vnd.github+json" } });
+  // Newest release, pre-releases included (that's how this project ships).
+  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=5`, { headers: { Accept: "application/vnd.github+json" } });
   if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
-  const rel = (await res.json()) as Release;
+  const rel = ((await res.json()) as Release[])[0];
+  if (!rel) { console.log("No releases yet."); return; }
   const have = installedVersion(dir) ?? VERSION;
   console.log(`Installed: ${have}   Latest: ${rel.tag_name}`);
   if (!newer(rel.tag_name, have)) { console.log("You have the latest version."); return; }
