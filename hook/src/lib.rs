@@ -128,6 +128,7 @@ pub(crate) fn log(msg: &str) {
 #[macro_export]
 macro_rules! logf { ($($a:tt)*) => { $crate::log(&format!($($a)*)) } }
 mod menu;
+mod display;
 
 pub struct Config {
     pub enabled: bool,
@@ -142,6 +143,8 @@ pub struct Config {
     pub listed: Option<bool>,
     /// Check GitHub for a newer version when the game starts.
     pub update: bool,
+    /// Fullscreen becomes windowed fullscreen, and Alt+Enter toggles a window.
+    pub borderless: bool,
 }
 
 /// Room used when none is set: everyone with the mod and no room code meets here.
@@ -158,6 +161,7 @@ pub fn load_config() -> Config {
         lan: true,
         listed: None,
         update: true,
+        borderless: true,
     };
     let truthy = |v: &str| v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes");
     if let Ok(text) = std::fs::read_to_string(game_dir().join("m1online.ini")) {
@@ -178,6 +182,7 @@ pub fn load_config() -> Config {
                     "lan" => c.lan = v != "0" && !v.eq_ignore_ascii_case("false"),
                     "listed" if !v.is_empty() => c.listed = Some(truthy(&v)),
                     "update" => c.update = v != "0" && !v.eq_ignore_ascii_case("false"),
+                    "borderless" => c.borderless = v != "0" && !v.eq_ignore_ascii_case("false"),
                     _ => {}
                 }
             }
@@ -1146,6 +1151,9 @@ fn init(module: *mut c_void) {
     let cfg = load_config();
     if cfg.enabled {
         unsafe { menu::install(&cfg.room) };
+    }
+    if cfg.borderless {
+        unsafe { display::install(&[b""]) };
     }
     if std::env::var("M1ONLINE_TEST_MULTI").map(|v| v == "1").unwrap_or(false) {
         unsafe { allow_second_copy() };
