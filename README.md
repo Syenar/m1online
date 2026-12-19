@@ -16,8 +16,9 @@ No game files are changed or included. The installer adds two files to your inst
    turn it on.
 2. Pick a room code. `PUBLIC` is the open lobby. Any other code (for example `K7QX2M`) is
    private to the friends you share it with.
-3. Start the game the usual way, open Multiplayer, choose the **Internet TCP/IP**
-   connection and host or join. Leave the address empty if the game asks for one.
+3. Start the game the usual way, open Multiplayer, choose **Play Online (room PUBLIC)**
+   (the mod puts it where the dead GameSpy Arcade option was) and host or join.
+   **Play Over LAN (TCP/IP)** also goes online with the mod.
 
 **Server browser:** [syenar.github.io/m1online](https://syenar.github.io/m1online/) lists open
 rooms and who's in them, live. Click Join and the game starts in that room. A private room
@@ -48,6 +49,11 @@ messages. That's why it never worked through home routers.
   - Each player gets a virtual LAN address `10.77.0.N`, and DirectPlay is told that it is
     this machine's address, so the addresses inside its messages make sense to everyone.
   - Broadcasts (looking for games) go to everyone in the room.
+- **Menu** (`hook/src/menu.rs`). The GameSpy Arcade entry of the Multiplayer Protocol menu
+  opened a dead web link and quit. In memory only, the hook relabels it "Play Online
+  (room ROOM)" as the game reads `DataMX\mx_textdata.cam`, and patches two spots in
+  `MajestyHD.exe` 1.5.2.24 so that entry behaves like TCP/IP. If the exe is a different
+  build (the bytes don't match), the menu is left alone.
   - UDP to `10.77.0.N` goes straight to that player over a hole-punched UDP path.
   - TCP to `10.77.0.N` is carried over that same UDP path (`hook/src/stream.rs`): numbered
     segments, acknowledgements and resending, so both games see an ordinary TCP stream.

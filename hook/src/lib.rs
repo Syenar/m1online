@@ -127,6 +127,7 @@ pub(crate) fn log(msg: &str) {
 
 #[macro_export]
 macro_rules! logf { ($($a:tt)*) => { $crate::log(&format!($($a)*)) } }
+mod menu;
 
 pub struct Config {
     pub enabled: bool,
@@ -1142,6 +1143,10 @@ fn init(module: *mut c_void) {
     }
     logf!("m1online {} loaded into {exe}", env!("CARGO_PKG_VERSION"));
     unsafe { install_hooks() };
+    let cfg = load_config();
+    if cfg.enabled {
+        unsafe { menu::install(&cfg.room) };
+    }
     if std::env::var("M1ONLINE_TEST_MULTI").map(|v| v == "1").unwrap_or(false) {
         unsafe { allow_second_copy() };
     }
