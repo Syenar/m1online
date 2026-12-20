@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 // Embedded into the compiled exe by `bun build --compile`.
 import hookPath from "../hook/target/i686-pc-windows-msvc/release/m1online.dll" with { type: "file" };
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const REPO = "Syenar/m1online";
 const HOOK_NAME = "version.dll";
 const INI = "m1online.ini";
