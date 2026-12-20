@@ -359,11 +359,13 @@ unsafe fn windowize(pp: *mut PresentParams) -> bool {
     let pp = &mut *pp;
     BB_W.store(pp.width, Ordering::Relaxed);
     BB_H.store(pp.height, Ordering::Relaxed);
-    if pp.windowed != 0 {
-        return false;
-    }
+    let was_full = pp.windowed == 0;
     pp.windowed = 1;
     pp.refresh = 0;
+    // Once we manage the window, keep the swap chain able to letterbox.
+    if !was_full && HWND.load(Ordering::Relaxed) == 0 {
+        return false;
+    }
     // Presenting into part of the window (letterboxing) needs the COPY swap effect,
     // which can't be combined with multisampling.
     if pp.multisample == 0 {
@@ -373,7 +375,7 @@ unsafe fn windowize(pp: *mut PresentParams) -> bool {
     } else {
         COPY.store(false, Ordering::Relaxed);
     }
-    true
+    was_full
 }
 
 unsafe fn patch_vtable(obj: *mut c_void, index: usize, hook: usize, orig: &AtomicUsize) {
@@ -396,7 +398,7 @@ unsafe extern "system" fn hook_reset(dev: *mut c_void, pp: *mut PresentParams) -
     let saved = if pp.is_null() { None } else { Some(((*pp).swap_effect, (*pp).count)) };
     let was_full = windowize(pp);
     let mut r = orig(dev, pp);
-    if r < 0 && was_full && COPY.load(Ordering::Relaxed) {
+    if r < 0 && COPY.load(Ordering::Relaxed) && saved.is_some() {
         // Fall back to the game's own swap chain, stretched instead of letterboxed.
         let (se, n) = saved.unwrap();
         (*pp).swap_effect = se;
@@ -407,12 +409,15 @@ unsafe extern "system" fn hook_reset(dev: *mut c_void, pp: *mut PresentParams) -
     }
     if r == 0 {
         // The game's own choice (its fullscreen option) sets the mode; Alt+Enter flips it.
-        let before = BORDERLESS.swap(was_full, Ordering::Relaxed);
-        if was_full || before {
-            apply();
+        // A game that asked for fullscreen once stays in windowed fullscreen when it
+        // later resets as a window (games do that when they lose focus); only Alt+Enter
+        // leaves it. A game that started windowed follows its own fullscreen requests.
+        if was_full {
+            BORDERLESS.store(true, Ordering::Relaxed);
         }
+        apply();
         let (w, h) = bb();
-        crate::log(&format!("display: reset to {}x{}, {}", w, h, if was_full { "windowed fullscreen" } else { "window" }));
+        crate::log(&format!("display: reset to {}x{}, {}", w, h, if BORDERLESS.load(Ordering::Relaxed) { "windowed fullscreen" } else { "window" }));
     } else {
         crate::log(&format!("display: Reset failed {:#x}", r as u32));
     }
@@ -500,7 +505,7 @@ unsafe extern "system" fn hook_createdevice(d3d: *mut c_void, adapter: u32, kind
     let was_full = windowize(pp);
     let window = if !pp.is_null() && (*pp).window != 0 { (*pp).window } else { focus };
     let mut r = orig(d3d, adapter, kind, focus, flags, pp, out);
-    if r < 0 && was_full && COPY.load(Ordering::Relaxed) {
+    if r < 0 && COPY.load(Ordering::Relaxed) && saved.is_some() {
         let (se, n) = saved.unwrap();
         (*pp).swap_effect = se;
         (*pp).count = n;
